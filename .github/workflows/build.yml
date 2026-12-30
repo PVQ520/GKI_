@@ -987,9 +987,13 @@ jobs:
           echo "添加 Droidspaces 内核配置..."
           enable_config() {
             local cfg="$1"
-            if grep -q "^${cfg}=y" "$DEFCONFIG"; then
+            if grep -q "^${cfg}=y$" "$DEFCONFIG"; then
               echo "  已启用: $cfg"
-            elif grep -q "^# ${cfg} is not set" "$DEFCONFIG"; then
+            elif grep -q "^${cfg}=" "$DEFCONFIG"; then
+              # 已有 =m / =n 等赋值时原地切换，避免重复键覆盖失败
+              sed -i "s/^${cfg}=.*/${cfg}=y/" "$DEFCONFIG"
+              echo "  已切换: $cfg"
+            elif grep -q "^# ${cfg} is not set$" "$DEFCONFIG"; then
               sed -i "s/^# ${cfg} is not set$/${cfg}=y/" "$DEFCONFIG"
               echo "  已切换: $cfg"
             else
@@ -1026,6 +1030,9 @@ jobs:
           enable_config CONFIG_USER_NS
 
           # 可选: 网络相关配置 (Docker/NAT 模式)
+          # Macvlan 模式（--net=macvlan）。纯驱动配置，不改变核心结构体布局，
+          # 不会影响 GKI kABI / 厂商模块符号 CRC。
+          enable_config_if_defined CONFIG_MACVLAN
           enable_config_if_defined CONFIG_NETFILTER_XT_MATCH_ADDRTYPE
           enable_config_if_defined CONFIG_NETFILTER_XT_TARGET_LOG
           enable_config_if_defined CONFIG_NETFILTER_XT_MATCH_RECENT
@@ -1037,6 +1044,15 @@ jobs:
           # REJECT 目标在不同内核版本上的符号名可能不同，按实际存在的配置启用
           enable_config_if_defined CONFIG_NETFILTER_XT_TARGET_REJECT
           enable_config_if_defined CONFIG_IP_NF_TARGET_REJECT
+
+          # 注意：以下两项在 GKI 上必须保持关闭，Droidspaces 官方内核配置指南也明确要求：
+          #   CONFIG_CFS_BANDWIDTH  —— 改变 cfs_rq / cfs_bandwidth / task_group 布局
+          #   CONFIG_CGROUP_PIDS    —— 改变 CGROUP_SUBSYS_COUNT，进而改变 css_set / cgroup 布局
+          # GKI 使用 CONFIG_MODVERSIONS=y，结构体变化会导致大量导出符号 CRC 改变，
+          # 原厂 vendor 模块因 CRC 不匹配拒绝加载，表现为开机黑屏。无填充补丁可规避。
+          # 因此这里不启用它们；Droidspaces 的 CPU/进程限制项会保持 ✗，但容器其余功能正常。
+          # 另外 Owner-mapped bind mounts 需要内核 5.12+ 的 mount_setattr/idmapped mounts，
+          # 5.10 无法通过配置项修复。
 
           echo "Droidspaces 集成完成"
 
